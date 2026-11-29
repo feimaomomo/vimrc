@@ -51,8 +51,50 @@ return {
         end
       end
 
+      -- The configured languages and the ones they require, whose parser or
+      -- queries are missing. nvim-treesitter itself counts a language as
+      -- installed when either one exists, so a lost parser is never rebuilt.
+      local function incomplete_languages()
+        local specs = require("nvim-treesitter.parsers")
+        local has_parser, has_queries = {}, {}
+        for _, lang in ipairs(treesitter.get_installed("parsers")) do
+          has_parser[lang] = true
+        end
+        for _, lang in ipairs(treesitter.get_installed("queries")) do
+          has_queries[lang] = true
+        end
+        local missing, seen = {}, {}
+        local function visit(lang)
+          if seen[lang] then
+            return
+          end
+          seen[lang] = true
+          local spec = specs[lang] or {}
+          if not has_queries[lang] or (spec.install_info and not has_parser[lang]) then
+            table.insert(missing, lang)
+          end
+          for _, required in ipairs(spec.requires or {}) do
+            visit(required)
+          end
+        end
+        for _, lang in ipairs(parsers) do
+          visit(lang)
+        end
+        return missing
+      end
+
       vim.api.nvim_create_user_command("PortableTSInstall", function()
-        local installed = treesitter.install(parsers, {
+        -- install.sh sets PORTABLE_TS_FORCE=0 only while the build inputs
+        -- match its last full build: then only incomplete languages are
+        -- (re)built. Otherwise, and when run by hand, every parser is rebuilt.
+        local languages = parsers
+        if vim.env.PORTABLE_TS_FORCE == "0" then
+          languages = incomplete_languages()
+          if #languages == 0 then
+            return
+          end
+        end
+        local installed = treesitter.install(languages, {
           force = true,
           max_jobs = 4,
           summary = true,

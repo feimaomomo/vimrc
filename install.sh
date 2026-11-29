@@ -14,9 +14,10 @@ readonly ENV_PREFIX="${NVIM_ENV_PREFIX:-$DATA_HOME/nvim-portable/env}"
 readonly MANAGED_MAMBA_BIN="$LOCAL_BIN/micromamba"
 # zmx (session persistence for Kitty's managed remote panes) is not packaged on
 # conda-forge. Pin the static release of the feimaomomo/zmx fork (upstream plus
-# a fix so reattached panes reflow when resized) and its SHA-256 per platform;
+# fixes for reattached panes: reflow, the shell behind full-screen programs,
+# Kitty images and the attaching pane's size) and its SHA-256 per platform;
 # bump all four together after reviewing a new release.
-readonly ZMX_VERSION=1.0.2-fm.1
+readonly ZMX_VERSION=1.0.2-fm.2
 
 PACKAGE_MANAGER_BIN=''
 MODE=install
@@ -240,20 +241,41 @@ install_portable_tools() {
 	done
 	[[ -n "$cc" ]] || die "The portable C compiler is missing after package installation"
 	[[ -n "$cxx" ]] || die "The portable C++ compiler is missing after package installation"
-	ln -sfn "${cc##*/}" "$ENV_PREFIX/bin/cc"
-	ln -sfn "${cxx##*/}" "$ENV_PREFIX/bin/c++"
+	# conda-forge's macOS linker can lag behind Xcode: it cannot read the macOS 27
+	# SDK's libSystem.tbd (architecture arm64e.x1), so nothing links. Its Clang
+	# builds against that Xcode SDK anyway, so use Apple's toolchain while the
+	# portable one cannot link a program.
+	if [[ "$(uname -s)" == Darwin ]] && ! links_program "$cc" &&
+		xcode-select -p >/dev/null 2>&1 && links_program /usr/bin/cc; then
+		warn "The portable C compiler cannot link against this macOS SDK; using Apple's /usr/bin/cc"
+		cc=/usr/bin/cc
+		cxx=/usr/bin/c++
+	fi
+	ln -sfn "$([[ "$cc" == "$ENV_PREFIX/bin/"* ]] && printf '%s' "${cc##*/}" || printf '%s' "$cc")" "$ENV_PREFIX/bin/cc"
+	ln -sfn "$([[ "$cxx" == "$ENV_PREFIX/bin/"* ]] && printf '%s' "${cxx##*/}" || printf '%s' "$cxx")" "$ENV_PREFIX/bin/c++"
 
 	export PATH="$ENV_PREFIX/bin:$LOCAL_BIN:$PATH"
 	export CC="$ENV_PREFIX/bin/cc"
 	export CXX="$ENV_PREFIX/bin/c++"
 }
 
+# Whether the C compiler $1 can compile, link and run a trivial program.
+links_program() {
+	local dir status
+	dir="$(mktemp -d "${TMPDIR:-/tmp}/nvim-cc-check.XXXXXX")" || return 1
+	printf 'int main(void) { return 0; }\n' >"$dir/check.c"
+	"$1" "$dir/check.c" -o "$dir/check" >/dev/null 2>&1 && "$dir/check"
+	status=$?
+	rm -rf "$dir"
+	return "$status"
+}
+
 zmx_sha256() {
 	case $1 in
-	linux-x86_64) printf 'ea494be48a6efdaa7ae4770c3deff9bc2b14cfbfcb60ad9b0eceb17ef9679821' ;;
-	linux-aarch64) printf '749ff9358101fc0151bd32f783b3edccb989f779c8f3cca3890f04f3e28595ea' ;;
-	macos-aarch64) printf '2a6277e71e496e5fc8ae4ad7306ea41c6ca37a000109b0ce8cf54b81a727e146' ;;
-	macos-x86_64) printf 'af5ae53963d39ee9ef928054c98a2a9333ebbf86a892a4fa874ac452eef2ac2c' ;;
+	linux-x86_64) printf '9d95f37595165e919b98c708d8772f6b73b2345e3f87d97ab8b8cdfd1b58214e' ;;
+	linux-aarch64) printf 'c1f16b2ef7f535233298d9c57a7702508bcfd210d73d6d1bf02defff8fd15c7c' ;;
+	macos-aarch64) printf '5b4a39cb5c162be758171d00dd79791b10f991dcc6441a1036bda7f6d76bb114' ;;
+	macos-x86_64) printf '07957573d4556c9e263778ceb8631c570f62d9201c175bd90a8b534b3ca85daf' ;;
 	*) return 1 ;;
 	esac
 }
@@ -372,64 +394,11 @@ install_agent_global_memory() {
 	cat >"$temporary" <<'EOF'
 # CLAUDE.md
 
-## 1. Think Before Coding
-
-**Don't assume. Don't hide confusion. Surface tradeoffs.**
-
-Before implementing:
-- State your assumptions explicitly. If uncertain, ask.
-- If multiple interpretations exist, present them - don't pick silently.
-- If a simpler approach exists, say so. Push back when warranted.
-- If something is unclear, stop. Name what's confusing. Ask.
-
-## 2. Simplicity First
-
-**Minimum code that solves the problem. Nothing speculative.**
-
-- No features beyond what was asked.
-- No abstractions for single-use code.
-- No "flexibility" or "configurability" that wasn't requested.
-- No error handling for impossible scenarios.
-- If you write 200 lines and it could be 50, rewrite it.
-
-Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
-
-## 3. Surgical Changes
-
-**Touch only what you must. Clean up only your own mess.**
-
-When editing existing code:
-- Don't "improve" adjacent code, comments, or formatting.
-- Don't refactor things that aren't broken.
-- Match existing style, even if you'd do it differently.
-- If you notice unrelated dead code, mention it - don't delete it.
-
-When your changes create orphans:
-- Remove imports/variables/functions that YOUR changes made unused.
-- Don't remove pre-existing dead code unless asked.
-
-The test: Every changed line should trace directly to the user's request.
-
-## 4. Goal-Driven Execution
-
-**Define success criteria. Loop until verified.**
-
-Transform tasks into verifiable goals:
-- "Add validation" → "Write tests for invalid inputs, then make them pass"
-- "Fix the bug" → "Write a test that reproduces it, then make it pass"
-- "Refactor X" → "Ensure tests pass before and after"
-
-For multi-step tasks, state a brief plan:
-```
-1. [Step] → verify: [check]
-2. [Step] → verify: [check]
-3. [Step] → verify: [check]
-```
-
-Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
-
----
-
+- Make routine, reversible decisions independently. Ask when ambiguity affects behavior, scope, or data handling.
+- Point out a simpler approach when it would materially reduce complexity.
+- Keep changes focused and follow the repository’s style. Add abstractions only when the current task needs them.
+- For complex tasks, briefly state the plan and what success looks like.
+- When fixing a bug, try to reproduce it first, then verify the fix. Report what you checked and any remaining uncertainty.
 EOF
 
 	mkdir -p "$claude_dir" "$codex_dir" "$pi_dir"
@@ -502,6 +471,31 @@ for (const name of Object.keys(manifest.dependencies || {}).sort()) console.log(
 	)
 }
 
+# Every package the lock file pins (except dev and absent optional ones) is
+# installed under $1/node_modules at exactly its locked version.
+pi_packages_installed() {
+	node - "$1" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
+const root = process.argv[2];
+const lock = JSON.parse(fs.readFileSync(path.join(root, "package-lock.json"), "utf8"));
+if (lock.lockfileVersion < 2 || !lock.packages) process.exit(1);
+for (const [location, entry] of Object.entries(lock.packages)) {
+  if (!location || entry.dev || entry.link) continue;
+  let installed;
+  try {
+    installed = JSON.parse(fs.readFileSync(path.join(root, location, "package.json"), "utf8"));
+  } catch {
+    // Optional packages are only installed on matching platforms, and
+    // --legacy-peer-deps leaves peer dependencies out.
+    if (entry.optional || entry.peer) continue;
+    process.exit(1);
+  }
+  if (entry.version && installed.version !== entry.version) process.exit(1);
+}
+NODE
+}
+
 sync_pi_packages() {
 	local source_dir="$SCRIPT_DIR/pi/agent"
 	local npm_dir="$HOME/.pi/agent/npm"
@@ -514,14 +508,28 @@ sync_pi_packages() {
 	mkdir -p "$npm_dir"
 	install -m 0644 "$source_dir/package.json" "$npm_dir/package.json"
 	install -m 0644 "$source_dir/package-lock.json" "$npm_dir/package-lock.json"
-	log "Restoring pinned Pi packages"
-	# pi-vim imports the host API at runtime. Keep a local, locked copy because
-	# Node cannot resolve the separately installed global/managed Pi package on
-	# every platform (notably Pi's releases-v1 layout on Linux).
-	(
-		cd "$npm_dir"
-		npm ci --omit=dev --legacy-peer-deps
-	)
+	# `npm ci` deletes and reinstalls every package. Skip it only when the
+	# last one succeeded for these exact files and Node/npm versions, and every
+	# locked package is still installed at its version; anything else
+	# (a new machine, a changed lock, a damaged tree) reinstalls.
+	local stamp_file="$npm_dir/.portable-npm-stamp" stamp
+	stamp="$(file_sha256 "$npm_dir/package.json") $(file_sha256 "$npm_dir/package-lock.json") node=$(node --version 2>/dev/null || true) npm=$(npm --version 2>/dev/null || true)"
+	if [[ "$stamp" != *unavailable* && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp" ]] &&
+		pi_packages_installed "$npm_dir"; then
+		log "Pinned Pi packages are already installed"
+	else
+		rm -f "$stamp_file"
+		log "Restoring pinned Pi packages"
+		# pi-vim imports the host API at runtime. Keep a local, locked copy because
+		# Node cannot resolve the separately installed global/managed Pi package on
+		# every platform (notably Pi's releases-v1 layout on Linux).
+		(
+			cd "$npm_dir"
+			npm ci --omit=dev --legacy-peer-deps
+		)
+		pi_packages_installed "$npm_dir" || die "Pi packages do not match $npm_dir/package-lock.json after npm ci"
+		[[ "$stamp" == *unavailable* ]] || printf '%s\n' "$stamp" >"$stamp_file"
+	fi
 	node - "$npm_dir" <<'NODE'
 const fs = require("node:fs");
 const path = require("node:path");
@@ -711,19 +719,51 @@ assert_config_loads() {
 		>/dev/null 2>&1 || die "Neovim could not fully load $CONFIG_DIR/init.lua"
 }
 
+# What a full parser build depends on, one per line; fails if any is unknown.
+treesitter_stamp() {
+	local commit cli compiler nvim_version
+	commit="$(git -C "$DATA_HOME/nvim/lazy/nvim-treesitter" rev-parse HEAD 2>/dev/null)" || return 1
+	cli="$(tree-sitter --version 2>/dev/null | awk 'NR == 1')"
+	compiler="$(readlink "$ENV_PREFIX/bin/cc" 2>/dev/null || true) $("${CC:-cc}" --version 2>/dev/null | awk 'NR == 1')"
+	nvim_version="$(nvim --version 2>/dev/null | awk 'NR == 1')"
+	[[ -n "$commit" && -n "$cli" && "$compiler" != " " && -n "$nvim_version" ]] || return 1
+	printf 'nvim-treesitter %s\n%s\ncc %s\n%s\n' "$commit" "$cli" "$compiler" "$nvim_version"
+}
+
 sync_plugins() {
 	local mode=$1
 	assert_config_loads
 	if [[ "$mode" == update ]]; then
+		rm -f "$DATA_HOME/nvim/site/.portable-treesitter-stamp"
 		log "Updating lazy.nvim plugins and lock file"
 		nvim --headless "+Lazy! update" +qa
 		log "Updating Treesitter parsers"
 		nvim --headless -i NONE "+PortableTSUpdate" +qa
 	else
+		# `sync` would also update the plugins and rewrite the lock file;
+		# `restore` checks every plugin out at its committed lock commit. It
+		# must run first: every Lazy operation rewrites the lock file from the
+		# installed commits, so a `clean` before it would replace the lock.
 		log "Synchronizing lazy.nvim plugins to the committed lock file"
-		nvim --headless "+Lazy! sync" +qa
-		log "Installing pinned Treesitter parsers"
-		nvim --headless -i NONE "+PortableTSInstall" +qa
+		nvim --headless "+Lazy! restore" "+Lazy! clean" +qa
+		# Rebuilding all parsers is the slow part of a re-run. Build only the
+		# missing ones while nvim-treesitter, the tree-sitter CLI, the C
+		# compiler and Neovim are what the last successful full build used;
+		# if any of them changed or cannot be identified, rebuild them all.
+		local stamp_file="$DATA_HOME/nvim/site/.portable-treesitter-stamp" stamp force=1
+		stamp="$(treesitter_stamp)" || stamp=""
+		if [[ -n "$stamp" && -f "$stamp_file" && "$(cat "$stamp_file")" == "$stamp" ]]; then
+			force=0
+			log "Installing missing Treesitter parsers (the pinned build is unchanged)"
+		else
+			rm -f "$stamp_file"
+			log "Installing pinned Treesitter parsers"
+		fi
+		PORTABLE_TS_FORCE=$force nvim --headless -i NONE "+PortableTSInstall" +qa
+		if [[ -n "$stamp" ]]; then
+			mkdir -p "${stamp_file%/*}"
+			printf '%s\n' "$stamp" >"$stamp_file"
+		fi
 	fi
 }
 
