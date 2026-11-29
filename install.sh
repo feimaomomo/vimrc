@@ -17,7 +17,7 @@ readonly MANAGED_MAMBA_BIN="$LOCAL_BIN/micromamba"
 # fixes for reattached panes: reflow, the shell behind full-screen programs,
 # Kitty images and the attaching pane's size) and its SHA-256 per platform;
 # bump all four together after reviewing a new release.
-readonly ZMX_VERSION=1.0.2-fm.2
+readonly ZMX_VERSION=1.0.2-fm.3
 
 PACKAGE_MANAGER_BIN=''
 MODE=install
@@ -272,10 +272,10 @@ links_program() {
 
 zmx_sha256() {
 	case $1 in
-	linux-x86_64) printf '9d95f37595165e919b98c708d8772f6b73b2345e3f87d97ab8b8cdfd1b58214e' ;;
-	linux-aarch64) printf 'c1f16b2ef7f535233298d9c57a7702508bcfd210d73d6d1bf02defff8fd15c7c' ;;
-	macos-aarch64) printf '5b4a39cb5c162be758171d00dd79791b10f991dcc6441a1036bda7f6d76bb114' ;;
-	macos-x86_64) printf '07957573d4556c9e263778ceb8631c570f62d9201c175bd90a8b534b3ca85daf' ;;
+	linux-x86_64) printf 'd1e0d6cc6f9420f4959be94e99cc077e2b2e9348229530d687ac2c263ab265f3' ;;
+	linux-aarch64) printf 'ae23e3e927d339b1f50d8640c67a0c30d64b771809724945014d44eb67148828' ;;
+	macos-aarch64) printf 'ac1026eb0c72f38a8e4aebb26d12b3a7669f6c187672ed9e1d2b9beba488fe95' ;;
+	macos-x86_64) printf '1424be735b0b3fa182cd1ba4a428e5adb372ee376e8e5b47f5efb4f252be8d37' ;;
 	*) return 1 ;;
 	esac
 }
